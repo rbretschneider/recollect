@@ -105,12 +105,57 @@ folder automatically, pair it with **[sambaloader](https://github.com/rbretschne
 — an Android app plus a small self-hosted server that backs up new photos and videos to your NAS
 over mutual TLS, with no cloud account in the middle.
 
-The two need **no integration work**: point sambaloader's library directory at a folder Recollect
-indexes, and new uploads are picked up by the normal scan. Set **Settings → Library** to
-*every few minutes* and photos show up shortly after they're taken.
+Point sambaloader's library directory at a folder Recollect indexes. Scheduled scans in
+**Settings → Library** discover new uploads without a callback. To avoid frequent walks of
+an unchanged NAS, trusted upload automation can instead request a scan after a batch finishes.
 
 > Despite the name it doesn't speak SMB — the phone talks HTTPS to its own small service, which
 > writes plain files into the directory your existing Samba share already serves.
+
+### Request a scan after uploading
+
+Set `SCAN_NOTIFICATION_TOKEN` in the deployment `.env` to a dedicated secret generated with
+`openssl rand -hex 32` (32 random bytes). Empty or absent disables the endpoint with 404;
+configured values must have at least 32 characters and use bearer-token syntax without whitespace.
+Recreate the server after adding, rotating, or removing the value:
+`docker compose up -d --force-recreate server` (add `--profile app` before `up` with the
+repository's development Compose file). Update the sender when rotating the secret.
+
+Find the enabled root's UUID using the existing session-authenticated roots API. For example,
+with an administrator session cookie jar stored locally:
+
+```bash
+curl --cookie /PATH/TO/SESSION_COOKIE_JAR \
+  'https://YOUR_RECOLLECT_HOST/api/v1/library/roots'
+curl --request POST \
+  --header 'Authorization: Bearer YOUR_SCAN_NOTIFICATION_TOKEN' \
+  'https://YOUR_RECOLLECT_HOST/api/v1/library/roots/ROOT_UUID/scan-notification'
+```
+
+Use HTTPS to protect the credential. This shared token can request scans of any enabled root;
+keep it only on trusted devices or upload servers. It grants no photo access or administrative
+API access, and browser cookies cannot authorize this endpoint. Send the token only in the
+Authorization header, never in URLs or request bodies, and keep it out of sender/proxy logs.
+
+Configure or implement the completion callback in your uploader or device separately; Recollect
+does not install a sambaloader hook. Send once per completed batch, after all files are closed
+or atomically renamed into their final names. No request body is required.
+
+- `202 {"accepted":true}` means durably queued (or coalesced with a scan still waiting), not
+  indexed. Use the existing signed-in Library status and failure views to monitor processing.
+- `409` with `code: SCAN_BUSY` means a scan is already running. Retry after at least the
+  `Retry-After` value (currently 30 seconds); the new upload may be behind that scan's progress.
+- Retry network errors and transient server errors with bounded exponential backoff and jitter,
+  for example at most six retries starting at 30 seconds and capped at five minutes. Respect
+  `Retry-After` as a minimum. If retries are exhausted, retain the batch notification for operator
+  attention or later delivery; do not treat it as accepted.
+- Other 4xx responses require configuration correction: 400 is an invalid UUID, 401 is a missing
+  or invalid credential, 404 is a disabled endpoint or unknown root, and 409 with
+  `code: ROOT_DISABLED` means the root is disabled. Do not retry these blindly.
+
+Scheduling can be turned off in **Settings → Library**, or retained at a longer interval as a
+recovery fallback for missed notifications. The endpoint never changes this setting. Each
+accepted batch still requires a root scan; savings depend on batching and upload frequency.
 
 ## Development
 

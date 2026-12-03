@@ -61,6 +61,35 @@ export class JobQueueService {
       });
   }
 
+  /** Accept only scans that have not started; the conflict row stays locked until commit. */
+  async enqueueScanNotification(
+    tx: Parameters<Parameters<Database['transaction']>[0]>[0],
+    rootId: string,
+  ): Promise<'accepted' | 'busy'> {
+    const rows = await tx
+      .insert(job)
+      .values({
+        id: uuidv7(),
+        type: 'scan_root',
+        payload: { rootId },
+        dedupeKey: `scan_root:${rootId}`,
+        priority: 10,
+        runAt: new Date(),
+        maxAttempts: DEFAULT_MAX_ATTEMPTS,
+      })
+      .onConflictDoUpdate({
+        target: job.dedupeKey,
+        targetWhere: sql`status in ('queued', 'running')`,
+        set: {
+          priority: sql`least(${job.priority}, excluded.priority)`,
+          runAt: sql`least(${job.runAt}, excluded.run_at)`,
+        },
+        setWhere: sql`${job.status} = 'queued'`,
+      })
+      .returning({ id: job.id });
+    return rows.length ? 'accepted' : 'busy';
+  }
+
   /** Atomically claims the next runnable job for a worker, or returns null when idle. */
   async claim(workerId: string): Promise<ClaimedJob | null> {
     const rows = await this.db.execute(sql`

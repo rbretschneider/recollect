@@ -4,6 +4,10 @@ const configSchema = z.object({
   databaseUrl: z.string().min(1),
   port: z.coerce.number().int().positive().default(8080),
   authTokenSecret: z.string().min(32),
+  scanNotificationToken: z.string().default('').refine(
+    (value) => value === '' || (value.length >= 32 && /^[A-Za-z0-9._~+/-]+=*$/.test(value) && !/\s/.test(value)),
+    'SCAN_NOTIFICATION_TOKEN must be empty or contain at least 32 bearer-token characters',
+  ),
   appDataDir: z.string().min(1).default('./data'),
   workerConcurrency: z.coerce.number().int().positive().default(2),
   clusterMaxGapHours: z.coerce.number().positive().default(3),
@@ -120,6 +124,7 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     databaseUrl: env.DATABASE_URL,
     port: env.PORT,
     authTokenSecret: env.AUTH_TOKEN_SECRET,
+    scanNotificationToken: env.SCAN_NOTIFICATION_TOKEN,
     appDataDir: env.APP_DATA_DIR,
     workerConcurrency: env.WORKER_CONCURRENCY,
     clusterMaxGapHours: env.CLUSTER_MAX_GAP_HOURS,
