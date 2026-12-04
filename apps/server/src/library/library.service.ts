@@ -1,4 +1,4 @@
-import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, ConflictException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { count, eq, sql } from 'drizzle-orm';
 import { readdir, stat } from 'fs/promises';
 import { basename, join, resolve } from 'path';
@@ -129,6 +129,23 @@ export class LibraryService {
       `);
     }
     return { affectedAssets: assetIds.length };
+  }
+
+  async requestNotifiedScan(rootId: string): Promise<'accepted' | 'busy'> {
+    return this.db.transaction(async (tx) => {
+      const [root] = await tx
+        .select({ enabled: libraryRoot.enabled })
+        .from(libraryRoot)
+        .where(eq(libraryRoot.id, rootId))
+        .for('share');
+      if (!root) throw new NotFoundException('Library root does not exist.');
+      if (!root.enabled) {
+        throw new ConflictException({
+          code: 'ROOT_DISABLED', message: 'Library root is disabled.',
+        });
+      }
+      return this.queue.enqueueScanNotification(tx, rootId);
+    });
   }
 
   async enqueueScan(rootId: string): Promise<void> {

@@ -9,12 +9,15 @@ import { LibraryController } from './library.controller';
 import { LibraryService } from './library.service';
 import { ScannerService } from './scanner.service';
 import { ScanSchedulerService } from './scan-scheduler.service';
+import { ScanNotificationController } from './scan-notification.controller';
+import { ScanNotificationGuard } from './scan-notification.guard';
 
 @Module({
   imports: [MediaModule],
-  controllers: [LibraryController],
+  controllers: [LibraryController, ScanNotificationController],
   providers: [
     LibraryService,
+    ScanNotificationGuard,
     ScannerService,
     ScanSchedulerService,
     IngestService,

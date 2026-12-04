@@ -26,6 +26,7 @@ services:
         condition: service_healthy
     environment:
       DATABASE_URL: postgres://${DB_USER:-recollect}:${DB_PASSWORD}@db:5432/${DB_NAME:-recollect}
+      SCAN_NOTIFICATION_TOKEN: ${SCAN_NOTIFICATION_TOKEN:-}
       AUTH_TOKEN_SECRET: ${AUTH_TOKEN_SECRET:?set AUTH_TOKEN_SECRET in .env}
       TRASH_RETENTION_DAYS: ${TRASH_RETENTION_DAYS:-7}
       SCAN_INTERVAL_HOURS: ${SCAN_INTERVAL_HOURS:-24}
