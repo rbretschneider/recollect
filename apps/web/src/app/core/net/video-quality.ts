@@ -10,14 +10,26 @@ export const VIDEO_QUALITY_LABELS: Record<VideoQualityPref, string> = {
   low: 'Data saver',
 };
 
-/** Rough bitrate (Mbps) of a phone/camera original, from its resolution alone. */
-export function estimatedVideoMbps(width: number | null, height: number | null): number {
+/**
+ * Rough bitrate (Mbps) of an original. Uses the real file size over duration
+ * when the caller has them; otherwise guesses from resolution (from the real
+ * library: phone 1080p runs ~17-22 Mbps, digitised SD tapes ~30 Mbps).
+ */
+export function estimatedVideoMbps(
+  width: number | null,
+  height: number | null,
+  sizeBytes?: number | null,
+  durationMs?: number | null,
+): number {
+  if (sizeBytes && durationMs && durationMs > 0) {
+    return (sizeBytes * 8) / (durationMs * 1000);
+  }
   const pixels = (width ?? 0) * (height ?? 0);
   if (pixels >= 3840 * 2160 * 0.9) return 45; // 4K
-  if (pixels >= 1920 * 1080 * 0.9) return 18; // 1080p
-  if (pixels >= 1280 * 720 * 0.9) return 8; // 720p
-  if (pixels > 0) return 4; // SD / old tapes
-  return 18; // unknown: assume a modern phone clip
+  if (pixels >= 1920 * 1080 * 0.9) return 20; // 1080p
+  if (pixels >= 1280 * 720 * 0.9) return 10; // 720p
+  if (pixels > 0) return 30; // SD: mostly DV-class tape transfers
+  return 20; // unknown: assume a modern phone clip
 }
 
 /**
@@ -30,11 +42,13 @@ export function chooseLowStream(
   measuredMbps: number | null,
   width: number | null,
   height: number | null,
+  sizeBytes?: number | null,
+  durationMs?: number | null,
 ): boolean {
   if (pref === 'original') return false;
   if (pref === 'low') return true;
   if (measuredMbps === null) return false;
-  return measuredMbps < estimatedVideoMbps(width, height) * 1.5;
+  return measuredMbps < estimatedVideoMbps(width, height, sizeBytes, durationMs) * 1.5;
 }
 
 export function nextQualityPref(pref: VideoQualityPref): VideoQualityPref {

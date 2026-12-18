@@ -366,7 +366,9 @@ export class AssetViewer implements OnInit, OnDestroy {
     if (request !== this.qualityRequest) {
       return;
     }
-    this.lowStream.set(chooseLowStream(pref, mbps, asset.width, asset.height));
+    this.lowStream.set(
+      chooseLowStream(pref, mbps, asset.width, asset.height, asset.sizeBytes, asset.durationMs),
+    );
     this.qualityReady.set(true);
   }
 
