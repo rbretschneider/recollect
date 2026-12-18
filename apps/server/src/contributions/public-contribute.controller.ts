@@ -8,6 +8,7 @@ import {
   ParseIntPipe,
   ParseUUIDPipe,
   Post,
+  Query,
   Req,
   Res,
   UploadedFile,
@@ -106,8 +107,9 @@ export class PublicContributeController {
     @Param('token') token: string,
     @Param('assetId', ParseUUIDPipe) assetId: string,
     @Res() res: Response,
+    @Query('q') quality?: string,
   ): Promise<void> {
     await this.contributions.assertPoolAsset(token, assetId);
-    await this.media.streamPlayback(res, assetId);
+    await this.media.streamPlayback(res, assetId, quality);
   }
 }

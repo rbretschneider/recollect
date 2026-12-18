@@ -417,6 +417,25 @@
   }
 }
 
+// Video quality toggle (Auto / Full quality / Data saver): a word pill, not a glyph.
+.quality-pill {
+  min-height: 44px;
+  padding: 0 0.9rem;
+  border: none;
+  border-radius: 22px;
+  background: rgb(0 0 0 / 40%);
+  color: white;
+  font-size: 0.8rem;
+  font-weight: 600;
+  white-space: nowrap;
+  cursor: pointer;
+
+  &.light {
+    background: rgb(0 0 0 / 55%);
+    color: #ffd27a;
+  }
+}
+
 .sphere-btn {
   font-size: 0.72rem;
   font-weight: 700;

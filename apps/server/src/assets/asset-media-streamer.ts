@@ -1,6 +1,7 @@
 import { BadRequestException, HttpStatus, Injectable } from '@nestjs/common';
 import type { Response } from 'express';
 import { isThumbnailSize } from '../media/thumbnail-store';
+import { StreamTranscodeService } from '../media/stream-transcode.service';
 import { AssetsService } from './assets.service';
 
 /**
@@ -12,7 +13,10 @@ import { AssetsService } from './assets.service';
  */
 @Injectable()
 export class AssetMediaStreamer {
-  constructor(private readonly assets: AssetsService) {}
+  constructor(
+    private readonly assets: AssetsService,
+    private readonly stream: StreamTranscodeService,
+  ) {}
 
   async streamThumbnail(res: Response, assetId: string, size: number): Promise<void> {
     if (!isThumbnailSize(size)) {
@@ -29,7 +33,30 @@ export class AssetMediaStreamer {
     this.send(res, file.path, 'The original file is not available.');
   }
 
-  async streamPlayback(res: Response, assetId: string): Promise<void> {
+  /**
+   * `quality: 'low'` (sent by viewers on slow links) gets a 720p ~2.5 Mbps
+   * stream: from the cache when one is finished, else transcoded live. When
+   * every live slot is busy it falls back to the normal playback below.
+   */
+  async streamPlayback(res: Response, assetId: string, quality?: string): Promise<void> {
+    if (quality === 'low') {
+      const source = await this.assets.getLowStreamSource(assetId);
+      if (source) {
+        const cached = await this.stream.getCached(assetId);
+        if (cached) {
+          res.setHeader('Cache-Control', 'private, max-age=86400');
+          res.setHeader('X-Recollect-Stream', 'low-cached');
+          res.type('video/mp4');
+          this.send(res, cached, 'This video is not available.');
+          return;
+        }
+        if (this.stream.hasCapacity()) {
+          await this.stream.streamLive(res, assetId, source);
+          return;
+        }
+        res.setHeader('X-Recollect-Stream', 'original-busy');
+      }
+    }
     const resolution = await this.assets.getPlayback(assetId);
     if (resolution.kind === 'preparing') {
       res.status(HttpStatus.ACCEPTED).json({ status: 'preparing' });

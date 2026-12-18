@@ -36,6 +36,30 @@ import { Icon } from '../../shared/icon';
 import { Sheet } from '../../shared/sheet';
 import { ZoomGesture } from '../../shared/zoom-gesture';
 import { AssetInfoPanel } from './asset-info-panel';
+import { NetworkSpeedService } from '../../core/net/network-speed.service';
+import {
+  chooseLowStream,
+  nextQualityPref,
+  VIDEO_QUALITY_LABELS,
+  VIDEO_QUALITY_PREFS,
+  VideoQualityPref,
+} from '../../core/net/video-quality';
+
+/** localStorage key for the viewer's video quality choice. */
+const VIDEO_QUALITY_KEY = 'recollect.videoQuality';
+/** Buffering this long in the original (Auto) switches to the light stream. */
+const STALL_SWITCH_MS = 2500;
+/** What a stall implies about the link (Mbps), so the next clip starts light. */
+const STALLED_LINK_MBPS = 4;
+
+function readQualityPref(): VideoQualityPref {
+  try {
+    const saved = localStorage.getItem(VIDEO_QUALITY_KEY) as VideoQualityPref | null;
+    return saved && VIDEO_QUALITY_PREFS.includes(saved) ? saved : 'auto';
+  } catch {
+    return 'auto';
+  }
+}
 
 /** Minimum horizontal swipe distance (px) that counts as navigation. */
 const SWIPE_THRESHOLD_PX = 60;
@@ -69,6 +93,7 @@ export class AssetViewer implements OnInit, OnDestroy {
   private readonly trashApi = inject(TrashApiService);
   private readonly confirms = inject(ConfirmService);
   private readonly toasts = inject(ToastService);
+  private readonly speed = inject(NetworkSpeedService);
 
   /** The list being browsed and the index to start at. */
   readonly assets = input.required<TimelineAsset[]>();
@@ -126,6 +151,24 @@ export class AssetViewer implements OnInit, OnDestroy {
   });
   /** Bumped when a prepared rendition becomes available, to reload the <video>. */
   readonly videoReloadKey = signal(0);
+
+  /** Auto / Full quality / Data saver, remembered on this device. */
+  readonly qualityPref = signal<VideoQualityPref>(readQualityPref());
+  /** The current video plays the light 720p stream (slow link or Data saver). */
+  readonly lowStream = signal(false);
+  /** False while the speed check for the current video runs (at most ~1.2 s). */
+  readonly qualityReady = signal(true);
+  readonly qualityLabel = computed(() => {
+    const label = VIDEO_QUALITY_LABELS[this.qualityPref()];
+    if (this.qualityPref() !== 'auto') {
+      return label;
+    }
+    return this.lowStream() ? label + ' · Light' : label + ' · HD';
+  });
+  private qualityRequest = 0;
+  private stallTimer: ReturnType<typeof setTimeout> | null = null;
+  /** Where to pick up after switching streams, once the new one has buffered there. */
+  private resumeAt: number | null = null;
 
   readonly current = computed<TimelineAsset | null>(() => this.assets()[this.index()] ?? null);
 
@@ -236,6 +279,9 @@ export class AssetViewer implements OnInit, OnDestroy {
       this.lastShownWasImage = this.current()?.mediaType === 'image';
       this.lastResetAssetId = assetId;
       this.stopPreparePolling();
+      this.clearStall();
+      this.resumeAt = null;
+      void this.decideQuality(this.current());
       this.isPreparingVideo.set(false);
       this.isImageLoading.set(true);
       this.imageFailed.set(false);
@@ -258,6 +304,7 @@ export class AssetViewer implements OnInit, OnDestroy {
     this.detailRequest++;
     this.flushPendingRotation();
     this.stopPreparePolling();
+    this.clearStall();
     window.removeEventListener('popstate', this.onPopState);
     // Closed by other means (X, Escape)? Consume our history entry so the
     // NEXT back press doesn't need pressing twice.
@@ -296,7 +343,94 @@ export class AssetViewer implements OnInit, OnDestroy {
 
   /** Videos play through the playback route (original or H.264 rendition). */
   videoUrl(assetId: string): string {
-    return `${this.mediaBase()}/${assetId}/playback?r=${this.videoReloadKey()}`;
+    const low = this.lowStream() ? '&q=low' : '';
+    return `${this.mediaBase()}/${assetId}/playback?r=${this.videoReloadKey()}${low}`;
+  }
+
+  /** Picks original vs light stream for a newly shown video; never waits over ~1.2 s. */
+  private async decideQuality(asset: TimelineAsset | null): Promise<void> {
+    const request = ++this.qualityRequest;
+    if (!asset || asset.mediaType !== 'video') {
+      this.lowStream.set(false);
+      this.qualityReady.set(true);
+      return;
+    }
+    const pref = this.qualityPref();
+    if (pref !== 'auto') {
+      this.lowStream.set(pref === 'low');
+      this.qualityReady.set(true);
+      return;
+    }
+    this.qualityReady.set(false);
+    const mbps = await this.speed.measure();
+    if (request !== this.qualityRequest) {
+      return;
+    }
+    this.lowStream.set(chooseLowStream(pref, mbps, asset.width, asset.height));
+    this.qualityReady.set(true);
+  }
+
+  /** Cycles Auto -> Full quality -> Data saver, keeping the playback position. */
+  cycleQuality(): void {
+    const video = this.host.nativeElement.querySelector<HTMLVideoElement>('video.main-video');
+    const pref = nextQualityPref(this.qualityPref());
+    this.qualityPref.set(pref);
+    try {
+      localStorage.setItem(VIDEO_QUALITY_KEY, pref);
+    } catch {
+      // Private mode: the choice lasts for this visit only.
+    }
+    const wasLow = this.lowStream();
+    const position = video?.currentTime ?? 0;
+    void this.decideQuality(this.current()).then(() => {
+      if (this.lowStream() !== wasLow && position > 0) {
+        this.resumeAt = position;
+      }
+    });
+    this.toasts.success(`Video quality: ${VIDEO_QUALITY_LABELS[pref]}.`);
+  }
+
+  /** The original is buffering: in Auto, give it a moment, then switch to the light stream. */
+  onVideoWaiting(video: HTMLVideoElement): void {
+    if (this.lowStream() || this.qualityPref() !== 'auto' || this.stallTimer !== null) {
+      return;
+    }
+    this.stallTimer = setTimeout(() => {
+      this.stallTimer = null;
+      if (this.lowStream() || video.readyState >= HTMLMediaElement.HAVE_FUTURE_DATA) {
+        return;
+      }
+      // A stall proves the link can't carry this clip; the next one starts light too.
+      this.speed.record(STALLED_LINK_MBPS);
+      this.resumeAt = video.currentTime > 0 ? video.currentTime : null;
+      this.lowStream.set(true);
+      this.toasts.success('Slow connection, so switched to a lighter video.');
+    }, STALL_SWITCH_MS);
+  }
+
+  onVideoPlaying(): void {
+    this.clearStall();
+  }
+
+  /** After a stream switch, jump back to where the viewer was once that point has buffered. */
+  onVideoProgress(video: HTMLVideoElement): void {
+    if (this.resumeAt === null) {
+      return;
+    }
+    const target = this.resumeAt;
+    const { buffered } = video;
+    const needed = Math.min(target + 0.5, Number.isFinite(video.duration) ? video.duration : Infinity);
+    if (buffered.length > 0 && buffered.end(buffered.length - 1) >= needed) {
+      this.resumeAt = null;
+      video.currentTime = target;
+    }
+  }
+
+  private clearStall(): void {
+    if (this.stallTimer !== null) {
+      clearTimeout(this.stallTimer);
+      this.stallTimer = null;
+    }
   }
 
   /** The embedded clip of a motion photo. */
@@ -329,6 +463,11 @@ export class AssetViewer implements OnInit, OnDestroy {
 
   /** The playback route answered 202 (transcoding): show status and poll. */
   onVideoError(): void {
+    if (this.lowStream() && this.qualityPref() !== 'low') {
+      // The light stream failed (server busy or transcode error): play the original.
+      this.lowStream.set(false);
+      return;
+    }
     const asset = this.current();
     if (!asset || asset.mediaType !== 'video' || this.isPreparingVideo() || this.videoDamaged()) {
       return;

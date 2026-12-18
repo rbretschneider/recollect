@@ -19,6 +19,12 @@ const configSchema = z.object({
   scanIntervalHours: z.coerce.number().positive().default(24),
   /** CPU threads per ffmpeg transcode; keep low so playback never starves. */
   transcodeThreads: z.coerce.number().int().positive().default(2),
+  /** CPU threads per live low-bandwidth stream (must keep ahead of real time). */
+  streamThreads: z.coerce.number().int().positive().default(4),
+  /** Live low-bandwidth streams allowed at once; extra viewers get the original. */
+  streamMaxJobs: z.coerce.number().int().positive().default(3),
+  /** Size cap (GB) of the self-clearing cache of finished low-bandwidth streams. */
+  streamCacheMaxGb: z.coerce.number().positive().default(5),
   /** Directory of the built web app to serve; empty disables static serving (dev). */
   webDistDir: z.string().default(''),
   /** Directory of SQL migrations to apply at boot; empty disables (dev uses drizzle-kit). */
@@ -133,6 +139,9 @@ export function loadAppConfig(env: NodeJS.ProcessEnv = process.env): AppConfig {
     trashRetentionDays: env.TRASH_RETENTION_DAYS,
     scanIntervalHours: env.SCAN_INTERVAL_HOURS,
     transcodeThreads: env.TRANSCODE_THREADS,
+    streamThreads: env.STREAM_THREADS,
+    streamMaxJobs: env.STREAM_MAX_JOBS,
+    streamCacheMaxGb: env.STREAM_CACHE_MAX_GB,
     webDistDir: env.WEB_DIST_DIR,
     migrationsDir: env.MIGRATIONS_DIR,
     trustProxyHops: env.TRUST_PROXY_HOPS,

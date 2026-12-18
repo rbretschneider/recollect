@@ -35,6 +35,10 @@ import { SetTitleRequestDto } from './dto/set-title-request.dto';
 import { RotateRequestDto } from './dto/rotate-request.dto';
 import { RotateService } from './rotate.service';
 import { Body } from '@nestjs/common';
+import { randomBytes } from 'crypto';
+
+/** Incompressible bytes for the viewer's speed probe (made once, reused). */
+const PROBE_BYTES = randomBytes(2 * 1024 * 1024);
 
 /** Read endpoints for the photo timeline and thumbnails. */
 @Controller('assets')
@@ -47,6 +51,21 @@ export class AssetsController {
     private readonly captions: AssetCaptionsService,
     private readonly archive: AssetArchiveService,
   ) {}
+
+  /**
+   * Speed probe for the video viewer: random (incompressible) bytes, never
+   * cached, so the client can time a real end-to-end download and pick
+   * original vs low-bandwidth playback. Signed-in users only.
+   */
+  @Get('net/probe')
+  probe(@Query('bytes') bytes: string | undefined, @Res() res: Response): void {
+    const wanted = Number(bytes);
+    const size = Number.isInteger(wanted) && wanted > 0 ? Math.min(wanted, PROBE_BYTES.length) : 1024 * 1024;
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Content-Type', 'application/octet-stream');
+    res.setHeader('Content-Encoding', 'identity');
+    res.end(PROBE_BYTES.subarray(0, size));
+  }
 
   @Get()
   async list(
@@ -220,8 +239,9 @@ export class AssetsController {
    * H.264 transcode otherwise. 202 while the transcode is still being prepared.
    */
   @Get(':id/playback')
-  async playback(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response): Promise<void> {
-    await this.media.streamPlayback(res, id);
+  async playback(@Param('id', ParseUUIDPipe) id: string, @Res() res: Response,
+    @Query('q') quality?: string): Promise<void> {
+    await this.media.streamPlayback(res, id, quality);
   }
 
   /** Streams the embedded motion-photo clip (Android/Pixel/Samsung), 404 if none. */

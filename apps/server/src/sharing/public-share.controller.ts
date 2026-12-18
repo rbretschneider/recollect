@@ -1,4 +1,4 @@
-import { Controller, Get, Header, Param, ParseIntPipe, ParseUUIDPipe, Res } from '@nestjs/common';
+import { Controller, Get, Header, Param, ParseIntPipe, ParseUUIDPipe, Query, Res } from '@nestjs/common';
 import type { Response } from 'express';
 import { AssetMediaStreamer } from '../assets/asset-media-streamer';
 import { Public } from '../auth/decorators/public.decorator';
@@ -77,8 +77,9 @@ export class PublicShareController {
     @Param('token') token: string,
     @Param('assetId', ParseUUIDPipe) assetId: string,
     @Res() res: Response,
+    @Query('q') quality?: string,
   ): Promise<void> {
     await this.sharing.assertAssetShared(token, assetId);
-    await this.media.streamPlayback(res, assetId);
+    await this.media.streamPlayback(res, assetId, quality);
   }
 }

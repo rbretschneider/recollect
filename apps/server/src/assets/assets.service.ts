@@ -566,6 +566,19 @@ export class AssetsService {
     return { path: resolve(this.motion.motionPathFor(assetId)), mime: 'video/mp4' };
   }
 
+  /** The original file of a video (the live low-stream source), or null for non-videos. */
+  async getLowStreamSource(assetId: string): Promise<string | null> {
+    const [row] = await this.db
+      .select({ mediaType: asset.mediaType })
+      .from(asset)
+      .where(eq(asset.id, assetId))
+      .limit(1);
+    if (!row || row.mediaType !== 'video') {
+      return null;
+    }
+    return (await this.getOriginalFile(assetId)).path;
+  }
+
   /**
    * Resolves what to stream for playback: the original when the browser can
    * decode it, a cached H.264 rendition otherwise — or 'preparing' while the

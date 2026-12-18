@@ -1,6 +1,18 @@
 <div class="viewer" role="dialog" aria-label="Photo viewer">
   <header class="controls">
     <span class="spacer"></span>
+    @if (current()?.mediaType === 'video') {
+      <button
+        type="button"
+        class="quality-pill"
+        [class.light]="lowStream()"
+        [attr.aria-label]="'Video quality: ' + qualityLabel() + '. Tap to change.'"
+        title="Video quality"
+        (click)="cycleQuality()"
+      >
+        {{ qualityLabel() }}
+      </button>
+    }
     @if (canFavorite) {
       <button
         type="button"
@@ -153,13 +165,26 @@
             <p class="sub">This happens once per video; it will start automatically.</p>
           </div>
         } @else {
-          <video
-            [src]="videoUrl(media.id)"
-            controls
-            autoplay
-            playsinline
-            (error)="onVideoError()"
-          ></video>
+          @if (qualityReady()) {
+            <video
+              #mainVideo
+              class="main-video"
+              [src]="videoUrl(media.id)"
+              controls
+              autoplay
+              playsinline
+              (error)="onVideoError()"
+              (waiting)="onVideoWaiting(mainVideo)"
+              (playing)="onVideoPlaying()"
+              (progress)="onVideoProgress(mainVideo)"
+              (timeupdate)="onVideoProgress(mainVideo)"
+            ></video>
+          } @else {
+            <div class="preparing" role="status">
+              <div class="spinner" aria-hidden="true"></div>
+              <p>Checking connection…</p>
+            </div>
+          }
         }
       }
     </div>
