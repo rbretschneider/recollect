@@ -82,6 +82,229 @@ describe('SlideshowOverlay', () => {
     fixture.detectChanges();
   });
 
+  function photo(): HTMLImageElement {
+    return stageOf(fixture).querySelector('img.slide')!;
+  }
+
+  function settle(type: 'load' | 'error', image = photo()): void {
+    image.dispatchEvent(new Event(type));
+    fixture.detectChanges();
+  }
+
+  describe('photo playback', () => {
+    const show = () => fixture.componentInstance;
+    const status = () => stageOf(fixture).querySelector('[role="status"]')?.textContent?.trim();
+    function tick(ms: number): void {
+      fixture.detectChanges();
+      vi.advanceTimersByTime(ms);
+      fixture.detectChanges();
+    }
+
+    beforeEach(() => {
+      vi.useFakeTimers();
+      show().togglePause();
+      fixture.detectChanges();
+      show().togglePause();
+      fixture.detectChanges();
+    });
+
+    afterEach(() => {
+      vi.restoreAllMocks();
+      vi.useRealTimers();
+    });
+
+    it('gives every loaded photo a full interval, including the last one', () => {
+      for (const index of [0, 1]) {
+        tick(16000);
+        expect(show().index()).toBe(index);
+        expect(show().isFinished()).toBe(false);
+        expect(status()).toMatch(/loading/i);
+        expect(show().isPlaying()).toBe(true);
+        settle('load');
+        expect(status()).toBeUndefined();
+        tick(2000);
+        settle('load');
+        settle('error');
+        show().toggleMusic();
+        tick(1799);
+        expect(status()).toBeUndefined();
+        expect(show().index()).toBe(index);
+        expect(show().isFinished()).toBe(false);
+        tick(1);
+      }
+      expect(show().isFinished()).toBe(true);
+      expect(status()).toBeUndefined();
+    });
+
+    it.each([640, 0])('handles a complete image with natural width %i without an event', width => {
+      vi.spyOn(HTMLImageElement.prototype, 'complete', 'get').mockReturnValue(true);
+      vi.spyOn(HTMLImageElement.prototype, 'naturalWidth', 'get').mockReturnValue(width);
+      show().next();
+      tick(0);
+      expect(status()).toBe(width ? undefined : 'Photo unavailable');
+      tick(3799);
+      expect(show().isFinished()).toBe(false);
+      tick(1);
+      expect(show().isFinished()).toBe(true);
+    });
+
+    it('waits for load after resuming during a request', () => {
+      show().togglePause();
+      tick(5000);
+      show().togglePause();
+      tick(5000);
+      expect(show().index()).toBe(0);
+      settle('load');
+      tick(3800);
+      expect(show().index()).toBe(1);
+    });
+
+    it.each(['load', 'error'] as const)('stays paused on %s until explicitly resumed', type => {
+      show().togglePause();
+      settle(type);
+      expect(status()).toBe(type === 'load' ? undefined : 'Photo unavailable');
+      tick(8000);
+      expect(show().isPaused()).toBe(true);
+      show().togglePause();
+      tick(3799);
+      expect(show().index()).toBe(0);
+      tick(1);
+      expect(show().index()).toBe(1);
+    });
+
+    it('shows each failure for one interval from the error', () => {
+      for (const index of [0, 1]) {
+        tick(2000);
+        expect(status()).toMatch(/loading/i);
+        settle('error');
+        settle('load');
+        tick(3799);
+        expect(status()).toBe('Photo unavailable');
+        expect(show().index()).toBe(index);
+        expect(show().isFinished()).toBe(false);
+        tick(1);
+      }
+      expect(show().isFinished()).toBe(true);
+      expect(status()).toBeUndefined();
+    });
+
+    it.each(['zoom', 'actions', 'share'])('preserves the %s hold through load', hold => {
+      if (hold === 'zoom') wheelOver(stageOf(fixture), -100);
+      if (hold === 'actions') show().openActions();
+      if (hold === 'share') show().openShareChoice();
+      settle('load');
+      tick(8000);
+      expect(show().isPaused()).toBe(true);
+      expect(show().index()).toBe(0);
+      expect(status()).toBeUndefined();
+    });
+
+    it('rejects late events across navigation and a change of media source', () => {
+      const first = photo();
+      fixture.nativeElement.querySelector('.nav.next').click();
+      fixture.detectChanges();
+      const second = photo();
+      fixture.nativeElement.querySelector('.nav.prev').click();
+      settle('error', second);
+      settle('load', first);
+      tick(8000);
+      expect(show().index()).toBe(0);
+      expect(status()).toMatch(/loading/i);
+      const old = photo();
+      settle('load');
+      fixture.componentRef.setInput('mediaBase', '/shared');
+      fixture.detectChanges();
+      expect(photo()).not.toBe(old);
+      settle('error', old);
+      tick(8000);
+      expect(status()).toMatch(/loading/i);
+      expect(show().index()).toBe(0);
+    });
+
+    it('starts a fresh request when backing out of the end card after skipping a pending photo', () => {
+      show().next();
+      fixture.detectChanges();
+      const skipped = photo();
+      show().next();
+      settle('load', skipped);
+      expect(status()).toBeUndefined();
+      show().previous();
+      fixture.detectChanges();
+      expect(photo()).not.toBe(skipped);
+      expect(status()).toMatch(/loading/i);
+      settle('load');
+      tick(3800);
+      expect(show().isFinished()).toBe(true);
+    });
+
+    it('cancels a video error delay when stepping onto a photo', () => {
+      fixture.componentRef.setInput('items', VIDEO_SLIDES);
+      fixture.detectChanges();
+      stageOf(fixture).querySelector('video')!.dispatchEvent(new Event('error'));
+      tick(1499);
+      expect(show().index()).toBe(0);
+      show().next();
+      tick(8000);
+      expect(show().isFinished()).toBe(false);
+      expect(status()).toMatch(/loading/i);
+    });
+
+    it('creates a new image on single-photo replay', () => {
+      fixture.componentRef.setInput('items', SLIDES.slice(0, 1));
+      fixture.detectChanges();
+      const original = photo();
+      settle('load');
+      tick(3800);
+      fixture.nativeElement.querySelector('.replay').click();
+      fixture.detectChanges();
+      expect(photo()).not.toBe(original);
+      settle('load', original);
+      tick(8000);
+      expect(status()).toMatch(/loading/i);
+      expect(show().isFinished()).toBe(false);
+      settle('load');
+      tick(3800);
+      expect(show().isFinished()).toBe(true);
+    });
+
+    it('leaves advancement to the video between pending photos', () => {
+      fixture.componentRef.setInput('items', [SLIDES[0], ...VIDEO_SLIDES]);
+      fixture.detectChanges();
+      const original = photo();
+      show().next();
+      fixture.detectChanges();
+      settle('error', original);
+      tick(8000);
+      expect(status()).toBeUndefined();
+      expect(show().index()).toBe(1);
+      stageOf(fixture).querySelector('video')!.dispatchEvent(new Event('ended'));
+      tick(8000);
+      expect(show().index()).toBe(2);
+      expect(status()).toMatch(/loading/i);
+      expect(show().isFinished()).toBe(false);
+    });
+
+    it('ignores completion after closing while loading', () => {
+      const closed = vi.fn();
+      show().closed.subscribe(closed);
+      const original = photo();
+      fixture.nativeElement.querySelector('[aria-label="Close slideshow"]').click();
+      expect(closed).toHaveBeenCalledOnce();
+      settle('error', original);
+      tick(8000);
+      expect(status()).toBeUndefined();
+      expect(show().index()).toBe(0);
+    });
+
+    it('cancels an active countdown on destruction', () => {
+      settle('load');
+      const overlay = show();
+      fixture.destroy();
+      vi.advanceTimersByTime(8000);
+      expect(overlay.index()).toBe(0);
+    });
+  });
+
   describe('zoom', () => {
     // THE REGRESSION: the fast transform transition was keyed on "is zoomed",
     // so returning to 1x handed the last step back to the stylesheet's 6s Ken
@@ -434,12 +657,8 @@ describe('SlideshowOverlay', () => {
       fixture.componentRef.setInput('allowInfo', true);
       fixture.componentRef.setInput('items', THREE_SLIDES);
       fixture.detectChanges();
-      // Re-arm the slide clock under fake timers, so time can be driven.
-      overlay().togglePause();
-      fixture.detectChanges();
       vi.useFakeTimers();
-      overlay().togglePause();
-      fixture.detectChanges();
+      settle('load');
     });
 
     afterEach(() => {
@@ -616,6 +835,7 @@ describe('SlideshowOverlay', () => {
         tick(HOLD_MS);
         expect(overlay().index()).toBe(1);
 
+        settle('load');
         await openInfoFor('asset-2');
         overlay().closeInfo();
         fixture.detectChanges();

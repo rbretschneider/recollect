@@ -426,3 +426,31 @@
     font-size: 0.9rem;
   }
 }
+
+.photo-status {
+  position: absolute;
+  pointer-events: none;
+  display: flex;
+  align-items: center;
+  gap: 0.6rem;
+  border-radius: 1.5rem;
+  padding: 0.65rem 1rem;
+  background: rgb(0 0 0 / 80%);
+  color: white;
+
+  .spinner {
+    width: 1rem;
+    height: 1rem;
+    border: 2px solid rgb(255 255 255 / 40%);
+    border-top-color: white;
+    border-radius: 50%;
+
+    @media (prefers-reduced-motion: no-preference) {
+      animation: photo-spin 0.8s linear infinite;
+    }
+  }
+}
+
+@keyframes photo-spin {
+  to { transform: rotate(1turn); }
+}
