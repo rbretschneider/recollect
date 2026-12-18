@@ -1,6 +1,6 @@
 import { CaptionChange } from '../viewer/asset-captions';
 import { CaptionDetailState } from '../viewer/caption-detail-state';
-import { afterNextRender, Component, computed, DestroyRef, effect, ElementRef, HostListener, inject, Injector, input, OnDestroy, output, signal, viewChild } from '@angular/core';
+import { afterNextRender, afterRenderEffect, Component, computed, DestroyRef, effect, ElementRef, HostListener, inject, Injector, input, OnDestroy, output, signal, viewChild } from '@angular/core';
 import { describeError } from '../../core/describe-error';
 import { AlbumsApiService } from '../../core/api/albums-api.service';
 import { AssetDetail, TimelineAsset, toViewerAsset } from '../../core/api/api-models';
@@ -388,11 +388,41 @@ export class SlideshowOverlay implements OnDestroy {
   /** The caption for the slide on screen — shown only while it's a paused/held
    *  image, never over a playing video's own controls. */
   readonly currentCaption = computed<string>(() => this.current()?.caption ?? '');
-  /** Single-item list so @for track recreates the element (crossfade). */
-  readonly currentAsList = computed<SlideItem[]>(() => {
+  private readonly photoEl = viewChild<ElementRef<HTMLImageElement>>('slidePhoto');
+  private readonly visit = signal(0);
+  private readonly photoSrc = computed(() => {
     const item = this.current();
-    return item ? [item] : [];
+    return item?.mediaType === 'image' ? this.imageUrl(item.id) : null;
   });
+
+  // A new visit owns both the DOM node and its result, even on replay or
+  // a quick trip back to the same URL before the next render.
+  readonly photo = computed(() => {
+    const src = this.photoSrc();
+    if (!src) return null;
+    return {
+      src,
+      visit: this.visit(),
+      state: signal<'pending' | 'ready' | 'failed'>('pending'),
+    };
+  });
+  readonly closing = signal(false);
+
+  settlePhoto(image: HTMLImageElement, visit: number, success: boolean): void {
+    const photo = this.photo();
+    if (
+      !photo ||
+      photo.visit !== visit ||
+      this.closing() ||
+      this.isFinished() ||
+      image !== this.photoEl()?.nativeElement ||
+      image.getAttribute('src') !== photo.src ||
+      photo.state() !== 'pending'
+    ) {
+      return;
+    }
+    photo.state.set(success ? 'ready' : 'failed');
+  }
 
   private timer: ReturnType<typeof setTimeout> | null = null;
 
@@ -422,15 +452,30 @@ export class SlideshowOverlay implements OnDestroy {
       this.gesture.reset();
       this.hasZoomed.set(false);
     });
+    // A cached image may already be complete when the view query resolves.
+    afterRenderEffect(() => {
+      const image = this.photoEl()?.nativeElement;
+      const photo = this.photo();
+      if (photo && image?.complete) {
+        this.settlePhoto(image, photo.visit, image.naturalWidth > 0);
+      }
+    });
+    effect(() => {
+      const photo = this.photo();
+      const playing = this.isPlaying();
+      this.clearTimer();
+      if (photo && playing && !this.closing() && photo.state() !== 'pending') {
+        this.timer = setTimeout(() => {
+          if (this.photo() === photo && this.isPlaying() && !this.closing()) {
+            this.next();
+          }
+        }, IMAGE_HOLD_MS);
+      }
+    });
     effect(() => {
       const item = this.current();
       const paused = this.isPaused();
       const finished = this.isFinished();
-      this.clearTimer();
-      // Videos advance themselves via (ended); photos ride the clock.
-      if (item && item.mediaType === 'image' && !paused && !finished) {
-        this.timer = setTimeout(() => this.next(), IMAGE_HOLD_MS);
-      }
       // Music ducks for videos, pause, and the end card.
       if (this.audio) {
         if (!this.musicOn() || paused || finished || item?.mediaType === 'video') {
@@ -561,11 +606,13 @@ export class SlideshowOverlay implements OnDestroy {
     if (this.infoOpen()) {
       return;
     }
+    this.clearTimer();
     // The end is the end: stop and offer a replay instead of looping.
     if (this.index() >= this.slides().length - 1) {
       this.isFinished.set(true);
       return;
     }
+    this.visit.update((value) => value + 1);
     this.index.update((value) => value + 1);
   }
 
@@ -574,13 +621,20 @@ export class SlideshowOverlay implements OnDestroy {
       return;
     }
     if (this.isFinished()) {
+      this.visit.update((value) => value + 1);
       this.isFinished.set(false);
       return;
     }
-    this.index.update((value) => Math.max(0, value - 1));
+    if (this.index() > 0) {
+      this.clearTimer();
+      this.visit.update((value) => value + 1);
+      this.index.update((value) => value - 1);
+    }
   }
 
   replay(): void {
+    this.clearTimer();
+    this.visit.update((value) => value + 1);
     this.isFinished.set(false);
     this.isPaused.set(false);
     this.index.set(0);
@@ -700,10 +754,12 @@ export class SlideshowOverlay implements OnDestroy {
     if (this.infoOpen()) {
       return;
     }
+    this.clearTimer();
     this.timer = setTimeout(() => this.next(), 1500);
   }
 
   close(): void {
+    this.closing.set(true);
     this.clearTimer();
     this.closed.emit();
   }

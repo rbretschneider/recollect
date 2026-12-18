@@ -110,20 +110,35 @@
     (wheel)="onWheel($event)"
     (dblclick)="onDoubleClick($event)"
   >
-    @for (item of currentAsList(); track item.id) {
-      @if (item.mediaType === 'image') {
+    @if (photo(); as currentPhoto) {
+      @for (request of [currentPhoto]; track request) {
         <!-- Once you've zoomed this slide, its transform stays yours — coming
              back to 1x hands it to the stylesheet's 6s Ken Burns transition,
              which made the last step home crawl. The drift returns with the
              next slide. -->
         <img
           class="slide"
-          [src]="imageUrl(item.id)"
+          #slidePhoto
+          [src]="request.src"
+          (load)="settlePhoto(slidePhoto, request.visit, true)"
+          (error)="settlePhoto(slidePhoto, request.visit, false)"
           [style.transform]="hasZoomed() ? gesture.transform() : null"
           alt=""
           draggable="false"
         />
-      } @else {
+      }
+      @if (!closing() && !isFinished() && currentPhoto.state() !== 'ready') {
+        <div class="photo-status" role="status">
+          @if (currentPhoto.state() === 'pending') {
+            <span class="spinner" aria-hidden="true"></span>
+            Loading photo…
+          } @else {
+            Photo unavailable
+          }
+        </div>
+      }
+    } @else if (current(); as video) {
+      @for (item of [video]; track item.id) {
         <!-- #slideVideo: Pause has to reach the clip itself, not just the
              slide timer — see the playback effect in the component. -->
         <video
