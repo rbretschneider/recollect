@@ -64,6 +64,7 @@ search, places, and safe file management (delete/move with a holding period) fro
 | [docs/ROADMAP.md](docs/ROADMAP.md) | What's next, in order — the living short-list |
 | [docs/plan.md](docs/plan.md) | Feature plan — epics & stories with acceptance criteria, phased |
 | [docs/data-model.md](docs/data-model.md) | Database schema (Postgres + pgvector), lifecycle rules |
+| [docs/architecture.md](docs/architecture.md) | Layering, dependency directions, shared abstractions, health checks |
 | [docs/frd-v1-original.md](docs/frd-v1-original.md) | Original draft, kept for history |
 
 ## Architecture at a glance
