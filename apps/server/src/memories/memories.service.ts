@@ -1,4 +1,4 @@
-import { Inject, Injectable, NotFoundException } from '@nestjs/common';
+import { BadRequestException, Inject, Injectable, NotFoundException } from '@nestjs/common';
 import { and, asc, desc, eq, inArray, isNull, sql } from 'drizzle-orm';
 import { v7 as uuidv7 } from 'uuid';
 import { DATABASE } from '../database/database.module';
@@ -81,6 +81,16 @@ export interface JournalEntryView {
 }
 
 /** Editable Memory fields (all optional; only provided fields change). */
+/** Optional metadata a Memory can be created with (a photo-less diary entry uses all of it). */
+export interface CreateMemoryExtra {
+  startAt?: string;
+  endAt?: string;
+  datePrecision?: string;
+  locationLabel?: string;
+  description?: string;
+  journal?: string;
+}
+
 export interface MemoryEdits {
   title?: string;
   description?: string | null;
@@ -374,12 +384,19 @@ export class MemoriesService {
   }
 
   /** Manual Memory creation from a selection (or empty, S9.5). */
-  async create(userId: string, title: string, assetIds: string[]): Promise<{ memoryId: string }> {
+  async create(
+    userId: string,
+    title: string,
+    assetIds: string[] = [],
+    extra: CreateMemoryExtra = {},
+  ): Promise<{ memoryId: string }> {
     // memory_asset is keyed (memory_id, asset_id), so one repeated id fails the
     // whole insert. A caller listing the same photo twice means it, at worst,
     // once — a 500 helps nobody. First occurrence wins, so ordering holds.
     const ids = [...new Set(assetIds)];
-    const span = await this.resolveSpan(ids);
+    const span = extra.startAt
+      ? this.explicitSpan(extra.startAt, extra.endAt)
+      : await this.resolveSpan(ids);
     const memoryId = uuidv7();
     await this.db.transaction(async (tx) => {
       await tx.insert(memory).values({
@@ -387,6 +404,9 @@ export class MemoriesService {
         title,
         startAt: span.startAt,
         endAt: span.endAt,
+        ...(extra.datePrecision ? { datePrecision: extra.datePrecision } : {}),
+        ...(extra.locationLabel ? { locationLabel: extra.locationLabel } : {}),
+        ...(extra.description ? { description: extra.description } : {}),
         coverAssetId: ids[0] ?? null,
         createdBy: userId,
       });
@@ -395,8 +415,26 @@ export class MemoriesService {
           ids.map((assetId, index) => ({ memoryId, assetId, sortOrder: index, addedBy: userId })),
         );
       }
+      if (extra.journal && extra.journal.trim().length > 0) {
+        await tx.insert(journalEntry).values({
+          id: uuidv7(),
+          memoryId,
+          authorUserId: userId,
+          bodyMd: extra.journal,
+        });
+      }
     });
     return { memoryId };
+  }
+
+  /** A caller-chosen span; the end defaults to the start and may not precede it. */
+  private explicitSpan(startIso: string, endIso?: string): { startAt: Date; endAt: Date } {
+    const startAt = new Date(startIso);
+    const endAt = endIso ? new Date(endIso) : startAt;
+    if (endAt.getTime() < startAt.getTime()) {
+      throw new BadRequestException('The end date cannot be before the start date.');
+    }
+    return { startAt, endAt };
   }
 
   async update(memoryId: string, edits: MemoryEdits): Promise<void> {

@@ -53,6 +53,13 @@ export const routes: Routes = [
       import('./features/memories/inbox-review-page').then((m) => m.InboxReviewPage),
   },
   {
+    // Must precede memories/:id so "new" is not read as an id.
+    path: 'memories/new',
+    canActivate: [authGuard],
+    loadComponent: () =>
+      import('./features/memories/memory-create-page').then((m) => m.MemoryCreatePage),
+  },
+  {
     path: 'memories/:id',
     canActivate: [authGuard],
     loadComponent: () =>

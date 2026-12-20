@@ -6,6 +6,13 @@
   } @else if (!isLoaded()) {
     <app-page-loading label="Loading memories…" />
   }
+  @if (memories().length > 0 && canWrite) {
+    <div class="page-actions">
+      <a class="new-memory" routerLink="/memories/new">
+        New memory
+      </a>
+    </div>
+  }
   @if (suggestionCount() > 0) {
     <a class="inbox-banner" routerLink="/memories/inbox">
       <span class="badge">{{ suggestionCount() }}</span>
@@ -28,6 +35,10 @@
       } @else if (suggestionCount() === 0) {
         <h2>No memories yet</h2>
         <p>As photos are indexed, Recollect will suggest moments that look like events.</p>
+      }
+      @if (canWrite) {
+        <p>You can also write one yourself, with or without photos.</p>
+        <a class="new-memory" routerLink="/memories/new">New memory</a>
       }
     </section>
   }
@@ -75,7 +86,7 @@
               @if (memory.locationLabel) {
                 {{ memory.locationLabel }} ·
               }
-              {{ formatSpan(memory) }} · {{ memory.assetCount }} photos
+              {{ formatSpan(memory) }}@if (memory.assetCount > 0) { · {{ memory.assetCount }} photos }
             </p>
             @if (memory.journalPreview) {
               <p class="snippet">{{ memory.journalPreview }}</p>
@@ -101,7 +112,7 @@
             }
             <span class="stub-text">
               <strong>{{ memory.title }}</strong>
-              <span class="meta">{{ shortSpan(memory) }} · {{ memory.assetCount }}</span>
+              <span class="meta">{{ shortSpan(memory) }}@if (memory.assetCount > 0) { · {{ memory.assetCount }} }</span>
             </span>
           </a>
         </div>

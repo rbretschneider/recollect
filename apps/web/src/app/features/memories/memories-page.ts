@@ -4,6 +4,7 @@ import { formatDateSpan } from '../../core/format-date';
 import { RouterLink } from '@angular/router';
 import { LibraryApiService } from '../../core/api/library-api.service';
 import { MemoriesApiService } from '../../core/api/memories-api.service';
+import { AuthStateService } from '../../core/auth/auth-state.service';
 import { LibraryStatus, MemorySummary } from '../../core/api/api-models';
 import { AppTopbar } from '../../shared/app-topbar';
 import { PageLoading } from '../../shared/page-loading';
@@ -33,6 +34,7 @@ function loadViewPref(): MemoriesView {
 export class MemoriesPage implements OnInit {
   private readonly api = inject(MemoriesApiService);
   private readonly libraryApi = inject(LibraryApiService);
+  private readonly auth = inject(AuthStateService);
   private readonly destroyRef = inject(DestroyRef);
   private statusTimer: ReturnType<typeof setInterval> | null = null;
 
@@ -48,6 +50,11 @@ export class MemoriesPage implements OnInit {
     const status = this.status();
     return status ? status.queuedJobs + status.runningJobs : 0;
   });
+
+  get canWrite(): boolean {
+    const permission = this.auth.user()?.permission;
+    return permission === 'write' || permission === 'delete';
+  }
 
   ngOnInit(): void {
     void this.reload();

@@ -1,3 +1,4 @@
+import { BadRequestException } from '@nestjs/common';
 import { MemoriesService } from './memories.service';
 import { PeopleService } from '../people/people.service';
 
@@ -16,17 +17,25 @@ import { PeopleService } from '../people/people.service';
 
 /** A pared-down stand-in for the Drizzle handle, capturing what gets inserted. */
 function fakeDb() {
-  const inserted: { memoryRow?: Record<string, unknown>; assetRows: Array<Record<string, unknown>> } =
-    { assetRows: [] };
+  const inserted: {
+    memoryRow?: Record<string, unknown>;
+    assetRows: Array<Record<string, unknown>>;
+    journalRow?: Record<string, unknown>;
+    insertCount: number;
+  } = { assetRows: [], insertCount: 0 };
   let table = 0;
   const tx = {
     insert: () => ({
       values: (rows: Record<string, unknown> | Array<Record<string, unknown>>) => {
         // First insert in create() is the memory itself; the second is members.
+        inserted.insertCount += 1;
         if (table++ === 0) {
           inserted.memoryRow = rows as Record<string, unknown>;
+        } else if (Array.isArray(rows)) {
+          inserted.assetRows = rows;
         } else {
-          inserted.assetRows = rows as Array<Record<string, unknown>>;
+          // A single (non-array) row after the memory is the journal entry.
+          inserted.journalRow = rows;
         }
         return Promise.resolve();
       },
@@ -77,5 +86,90 @@ describe('MemoriesService.create', () => {
 
     expect(inserted.assetRows).toEqual([]);
     expect(inserted.memoryRow?.['coverAssetId']).toBeNull();
+  });
+
+  describe('as a photo-less dated entry', () => {
+    it('stores the given date, precision, location and description with no members', async () => {
+      const { db, inserted } = fakeDb();
+      const service = new MemoriesService(db as never, {} as PeopleService);
+
+      await service.create('user-1', 'Quiet day', [], {
+        startAt: '2025-03-04T12:00:00.000Z',
+        endAt: '2025-03-05T12:00:00.000Z',
+        datePrecision: 'day',
+        locationLabel: 'Home',
+        description: 'A note',
+      });
+
+      expect(inserted.memoryRow).toMatchObject({
+        title: 'Quiet day',
+        startAt: new Date('2025-03-04T12:00:00.000Z'),
+        endAt: new Date('2025-03-05T12:00:00.000Z'),
+        datePrecision: 'day',
+        locationLabel: 'Home',
+        description: 'A note',
+        coverAssetId: null,
+      });
+      expect(inserted.assetRows).toEqual([]);
+      expect(inserted.journalRow).toBeUndefined();
+      expect(inserted.insertCount).toBe(1);
+    });
+
+    it('ends on the start date when no end is given', async () => {
+      const { db, inserted } = fakeDb();
+      const service = new MemoriesService(db as never, {} as PeopleService);
+
+      await service.create('user-1', 'One day', [], { startAt: '2025-03-04T12:00:00.000Z' });
+
+      expect(inserted.memoryRow?.['endAt']).toEqual(new Date('2025-03-04T12:00:00.000Z'));
+    });
+
+    it('rejects an end before the start', async () => {
+      const { db, inserted } = fakeDb();
+      const service = new MemoriesService(db as never, {} as PeopleService);
+
+      await expect(
+        service.create('user-1', 'Backwards', [], {
+          startAt: '2025-03-05T12:00:00.000Z',
+          endAt: '2025-03-04T12:00:00.000Z',
+        }),
+      ).rejects.toBeInstanceOf(BadRequestException);
+      expect(inserted.memoryRow).toBeUndefined();
+    });
+
+    it("writes the caller's journal entry alongside the memory", async () => {
+      const { db, inserted } = fakeDb();
+      const service = new MemoriesService(db as never, {} as PeopleService);
+
+      await service.create('user-1', 'Diary', [], {
+        startAt: '2025-03-04T12:00:00.000Z',
+        journal: 'Dear diary',
+      });
+
+      expect(inserted.journalRow).toMatchObject({
+        authorUserId: 'user-1',
+        bodyMd: 'Dear diary',
+        memoryId: inserted.memoryRow?.['id'],
+      });
+    });
+
+    it('skips a blank journal', async () => {
+      const { db, inserted } = fakeDb();
+      const service = new MemoriesService(db as never, {} as PeopleService);
+
+      await service.create('user-1', 'Diary', [], { journal: '   ' });
+
+      expect(inserted.journalRow).toBeUndefined();
+    });
+  });
+
+  it('still spans the photos when no date is given', async () => {
+    const { db, inserted } = fakeDb();
+    const service = new MemoriesService(db as never, {} as PeopleService);
+
+    await service.create('user-1', 'Photos', ['a'], {});
+
+    expect(inserted.memoryRow?.['startAt']).toBeInstanceOf(Date);
+    expect(inserted.assetRows.map((row) => row.assetId)).toEqual(['a']);
   });
 });

@@ -43,7 +43,8 @@ export class MemoriesController {
     @Body() body: CreateMemoryRequestDto,
     @CurrentUser() user: UserProfile,
   ): Promise<{ memoryId: string }> {
-    return this.memories.create(user.id, body.title, body.assetIds);
+    const { title, assetIds, ...extra } = body;
+    return this.memories.create(user.id, title, assetIds ?? [], extra);
   }
 
   @RequireGrant('write')
