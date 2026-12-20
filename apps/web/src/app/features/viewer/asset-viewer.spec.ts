@@ -3,6 +3,7 @@ import { HttpTestingController, provideHttpClientTesting } from '@angular/common
 import { ComponentFixture, TestBed } from '@angular/core/testing';
 import { provideRouter } from '@angular/router';
 import { AuthStateService } from '../../core/auth/auth-state.service';
+import { toViewerAsset } from '../../core/api/api-models';
 import { FIXTURE_ASSET, FIXTURE_DETAIL, userWithPermission } from './asset-detail.fixture';
 import { AssetInfoPanel } from './asset-info-panel';
 import { AssetViewer } from './asset-viewer';
@@ -167,6 +168,99 @@ describe('AssetViewer', () => {
       document.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape', bubbles: true, cancelable: true })); await settle();
       expect(fixture.componentInstance.showInfo()).toBe(false); expect(closed).toEqual([]);
       expect(document.activeElement).toBe(infoButton());
+    });
+  });
+
+  describe('caption subtitles', () => {
+    const entry = (id: string, text: string, saidByLabel: string | null = null) =>
+      ({ id, text, saidByLabel, saidByPersonId: null, createdAt: '2026-01-01', updatedAt: '2026-01-01' });
+    const lines = (): string[] =>
+      Array.from(fixture.nativeElement.querySelectorAll('.caption-band .caption-line')).map((n) => (n as HTMLElement).textContent ?? '');
+    async function openWith(detail: Partial<typeof FIXTURE_DETAIL>, asset = FIXTURE_ASSET): Promise<void> {
+      TestBed.inject(AuthStateService).user.set(userWithPermission('read'));
+      fixture = TestBed.createComponent(AssetViewer);
+      fixture.componentRef.setInput('assets', [asset]);
+      fixture.componentRef.setInput('startIndex', 0);
+      fixture.detectChanges();
+      http.match(`/api/v1/assets/${asset.id}/detail`).forEach((r) => r.flush({ ...FIXTURE_DETAIL, id: asset.id, title: null, ...detail }));
+      await settle();
+    }
+
+    it('shows only the first two captions, in order', async () => {
+      await openWith({ captions: [entry('a', 'One'), entry('b', 'Two'), entry('c', 'Three')] });
+      expect(lines()).toEqual(['One', 'Two']);
+    });
+
+    it('prefixes the speaker and renders text without HTML', async () => {
+      await openWith({ captions: [entry('a', 'Hello <b>x</b>', 'Gran'), entry('b', 'Plain')] });
+      expect(lines()).toEqual(['Gran: Hello <b>x</b>', 'Plain']);
+      expect(fixture.nativeElement.querySelector('.caption-band b')).toBeNull();
+    });
+
+    it('shows no band without captions or title', async () => {
+      await openWith({ captions: [] });
+      expect(fixture.nativeElement.querySelector('.caption-band')).toBeNull();
+    });
+
+    it('falls back to the title when the detail request fails', async () => {
+      TestBed.inject(AuthStateService).user.set(userWithPermission('read'));
+      fixture = TestBed.createComponent(AssetViewer);
+      fixture.componentRef.setInput('assets', [FIXTURE_ASSET]);
+      fixture.componentRef.setInput('startIndex', 0);
+      fixture.detectChanges();
+      http.match('/api/v1/assets/asset-1/detail').forEach((r) => r.flush('x', { status: 500, statusText: 'err' }));
+      await settle();
+      expect(lines()).toEqual([]);
+      expect(fixture.nativeElement.querySelector('.caption-band')).toBeNull();
+    });
+
+    it('does not show stale captions after navigating', async () => {
+      TestBed.inject(AuthStateService).user.set(userWithPermission('read'));
+      fixture = TestBed.createComponent(AssetViewer);
+      fixture.componentRef.setInput('assets', [FIXTURE_ASSET, { ...FIXTURE_ASSET, id: 'asset-2' }]);
+      fixture.componentRef.setInput('startIndex', 0);
+      fixture.detectChanges();
+      const first = http.match('/api/v1/assets/asset-1/detail');
+      fixture.componentInstance.next(); fixture.detectChanges();
+      first.forEach((r) => r.flush({ ...FIXTURE_DETAIL, title: null, captions: [entry('a', 'Old')] }));
+      await settle();
+      expect(lines()).toEqual([]);
+      http.expectOne('/api/v1/assets/asset-2/detail').flush({ ...FIXTURE_DETAIL, id: 'asset-2', title: null, captions: [entry('b', 'New')] });
+      await settle();
+      expect(lines()).toEqual(['New']);
+    });
+
+    it('follows caption edits once the panel closes', async () => {
+      openViewer('write'); const panel = await openPanel();
+      panel.captionsChanged.emit({ assetId: 'asset-1', caption: entry('n', 'Added') });
+      infoButton().click(); await settle();
+      expect(lines()).toEqual(['Added']);
+    });
+
+    it('hides while the panel is open or zoomed', async () => {
+      await openWith({ captions: [entry('a', 'One')] });
+      fixture.componentInstance.zoom.set(2); fixture.detectChanges();
+      expect(lines()).toEqual([]);
+      fixture.componentInstance.zoom.set(1); fixture.componentInstance.showInfo.set(true); fixture.detectChanges();
+      expect(fixture.nativeElement.querySelector('.caption-band')).toBeNull();
+    });
+
+    it('shows nothing for video', async () => {
+      await openWith({ mediaType: 'video', captions: [entry('a', 'One')] }, toViewerAsset('v-1', 'video', '2021-09-25T10:30:00.000Z'));
+      expect(lines()).toEqual([]);
+    });
+
+    it('lets a memory caption win', async () => {
+      TestBed.inject(AuthStateService).user.set(userWithPermission('read'));
+      fixture = TestBed.createComponent(AssetViewer);
+      fixture.componentRef.setInput('assets', [FIXTURE_ASSET]);
+      fixture.componentRef.setInput('captions', { 'asset-1': 'Scrapbook' });
+      fixture.componentRef.setInput('startIndex', 0);
+      fixture.detectChanges();
+      http.match('/api/v1/assets/asset-1/detail').forEach((r) => r.flush({ ...FIXTURE_DETAIL, captions: [entry('a', 'One')] }));
+      await settle();
+      expect(lines()).toEqual([]);
+      expect(fixture.nativeElement.querySelector('.caption-band')?.textContent).toContain('Scrapbook');
     });
   });
 

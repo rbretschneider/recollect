@@ -377,6 +377,15 @@
   }
 }
 
+.caption-line {
+  display: block;
+  overflow-wrap: anywhere;
+
+  & + & {
+    margin-top: 0.25rem;
+  }
+}
+
 @keyframes ghost-dissolve {
   to {
     opacity: 0;
