@@ -120,4 +120,19 @@ export class MemoriesApiService {
       this.http.post<{ memoryId: string }>('/api/v1/memories', { title, assetIds }),
     );
   }
+
+  /** Creates a memory from metadata alone (a dated diary entry); photos are added later. */
+  createMemoryWithDetails(input: NewMemoryInput): Promise<{ memoryId: string }> {
+    return firstValueFrom(this.http.post<{ memoryId: string }>('/api/v1/memories', input));
+  }
+}
+
+/** What the create form sends: a dated entry with no photos. */
+export interface NewMemoryInput {
+  title: string;
+  startAt: string;
+  endAt: string;
+  datePrecision: 'day';
+  locationLabel?: string;
+  journal?: string;
 }

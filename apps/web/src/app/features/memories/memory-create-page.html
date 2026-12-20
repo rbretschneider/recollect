@@ -1,0 +1,46 @@
+<app-topbar />
+
+<main class="create">
+  <div class="heading">
+    <app-back to="/memories" label="Back to memories" />
+    <h1>New memory</h1>
+  </div>
+
+  <form [formGroup]="form" (ngSubmit)="save()">
+    <label>
+      <span>Title</span>
+      <input type="text" formControlName="title" maxlength="200" autocomplete="off" />
+    </label>
+    @if (form.controls.title.touched && form.controls.title.invalid) {
+      <p class="field-error" role="alert">Give the memory a title.</p>
+    }
+
+    <label>
+      <span>Date</span>
+      <input type="date" formControlName="date" />
+    </label>
+    @if (form.controls.date.touched && form.controls.date.invalid) {
+      <p class="field-error" role="alert">Pick a date.</p>
+    }
+
+    <label>
+      <span>Location <small>(optional)</small></span>
+      <input type="text" formControlName="location" maxlength="200" autocomplete="off" />
+    </label>
+
+    <label>
+      <span>Entry <small>(optional)</small></span>
+      <textarea formControlName="entry" rows="8"></textarea>
+    </label>
+
+    <p class="hint">Photos can be added afterwards by editing the memory.</p>
+
+    @if (error(); as message) {
+      <p class="form-error" role="alert">{{ message }}</p>
+    }
+
+    <button type="submit" class="save" [disabled]="isSaving()">
+      {{ isSaving() ? 'Saving…' : 'Create memory' }}
+    </button>
+  </form>
+</main>
