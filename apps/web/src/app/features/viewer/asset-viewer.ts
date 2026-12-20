@@ -188,6 +188,22 @@ export class AssetViewer implements OnInit, OnDestroy {
     return asset ? (this.captions()[asset.id] ?? '') : '';
   });
 
+  /** The first two captions of the image on screen, as subtitle lines. */
+  readonly subtitleLines = computed<string[]>(() => {
+    const asset = this.current();
+    const detail = this.detail();
+    if (asset?.mediaType !== 'image' || detail?.id !== asset.id) {
+      return [];
+    }
+    return detail.captions
+      .slice(0, 2)
+      .map((entry) => {
+        const text = entry.text.trim();
+        return text && entry.saidByLabel ? `${entry.saidByLabel}: ${text}` : text;
+      })
+      .filter((line) => line.length > 0);
+  });
+
   readonly isCurrentFavorite = computed<boolean>(() => {
     const asset = this.current();
     if (!asset) {

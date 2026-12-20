@@ -216,10 +216,18 @@
       </button>
     }
 
-    <!-- A memory's caption for this photo wins; otherwise the item's own title. -->
-    @if (currentCaption() || displayTitle(); as caption) {
-      @if (!showInfo() && zoom() === 1) {
+    <!-- A memory's caption wins, then the photo's own captions as subtitles, then the title. -->
+    @if (!showInfo() && zoom() === 1) {
+      @if (currentCaption(); as caption) {
         <figcaption class="caption-band" aria-live="polite">{{ caption }}</figcaption>
+      } @else if (subtitleLines().length > 0) {
+        <figcaption class="caption-band" aria-live="polite">
+          @for (line of subtitleLines(); track $index) {
+            <span class="caption-line">{{ line }}</span>
+          }
+        </figcaption>
+      } @else if (displayTitle(); as title) {
+        <figcaption class="caption-band" aria-live="polite">{{ title }}</figcaption>
       }
     }
 
